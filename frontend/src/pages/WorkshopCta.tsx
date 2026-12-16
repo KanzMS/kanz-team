@@ -1,35 +1,20 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components";
 import { saveFile } from "../lib/image";
-import { AREA, FRAMES, HEIGHT, HOLD, WIDTH, codeFontSize, drawFrame, exportGif, type CtaImages } from "../workshop-cta/engine";
-import bottomUrl from "../workshop-cta/base_bottom.png";
-import topUrl from "../workshop-cta/base_top.png";
+import { AREA, DELAYS, FRAMES, HEIGHT, HOLDS, WIDTH, drawFrame, exportGif, type CtaImages } from "../workshop-cta/engine";
+import bottomUrl from "../workshop-cta/base_bottom.webp";
+import topUrl from "../workshop-cta/base_top.webp";
 
-const STORAGE_KEY = "kanz-workshop-cta-code";
-const DEFAULT_CODE = "WARSHA1112";
-const FONT = "IBM Plex Sans Arabic";
+const FILE_NAME = "Kanz workshop CTA.gif";
 /** StreamYard takes GIF overlays under 3 MB and under 108 frames. */
 const MAX_BYTES = 3 * 1024 * 1024;
-const FRAME_MS = 40;
-/** The preview shortens the 10-minute hold and pauses briefly before looping. */
-const PAUSE_MS: Record<number, number> = { [HOLD]: 2000, [FRAMES - 1]: 900 };
-/** Close-up: the box and its tag in the top-right corner. */
+/** The preview shortens each 5-minute hold and pauses briefly before looping. */
+const SHOW_MS = DELAYS.map((cs, i) => (HOLDS.includes(i) ? 3000 : i === FRAMES - 1 ? 900 : cs * 10));
+/** Close-up: the box in the top-right corner. */
 const ZOOM = { x: 1120, y: 0, w: 800, h: 380 };
 
 type View = "full" | "zoom";
 type Status = { text: string; tone?: "ok" | "error" };
-
-function cleanCode(value: string): string {
-  return value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 16);
-}
-
-function loadCode(): string {
-  try {
-    return cleanCode(localStorage.getItem(STORAGE_KEY) ?? "") || DEFAULT_CODE;
-  } catch {
-    return DEFAULT_CODE;
-  }
-}
 
 async function loadImage(src: string): Promise<HTMLImageElement> {
   const image = new Image();
@@ -57,8 +42,6 @@ function megabytes(bytes: number): string {
 }
 
 export function WorkshopCtaPage() {
-  const inputId = useId();
-  const [code, setCode] = useState(loadCode);
   const [view, setView] = useState<View>("full");
   const [playing, setPlaying] = useState(() => !matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [images, setImages] = useState<CtaImages | null>(null);
@@ -67,19 +50,14 @@ export function WorkshopCtaPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const scrubber = useRef<HTMLInputElement>(null);
-  const frame = useRef(playing ? 0 : HOLD);
-  const live = useRef({ code, view, playing, images });
-  live.current = { code: code || "CODE", view, playing, images };
+  const frame = useRef(playing ? 0 : HOLDS[0]);
+  const live = useRef({ view, playing, images });
+  live.current = { view, playing, images };
 
-  // The tag's font and the frames have to be in before the first draw, or the code measures wrong.
   useEffect(() => {
     let stale = false;
-    Promise.all([
-      Promise.all([300, 700].map((w) => document.fonts.load(`${w} 40px "${FONT}"`, "code:WARSHA0123456789-"))).catch(() => {}),
-      loadImage(topUrl),
-      loadImage(bottomUrl),
-    ])
-      .then(([, top, bottom]) => {
+    Promise.all([loadImage(topUrl), loadImage(bottomUrl)])
+      .then(([top, bottom]) => {
         if (!stale) setImages({ top, bottom });
       })
       .catch(() => {
@@ -90,14 +68,6 @@ export function WorkshopCtaPage() {
     };
   }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, code);
-    } catch {
-      // Storage can be blocked; the code just isn't remembered.
-    }
-  }, [code]);
-
   // Draw loop: advances while playing, redraws on every change either way.
   useEffect(() => {
     const work = document.createElement("canvas");
@@ -105,16 +75,15 @@ export function WorkshopCtaPage() {
     work.height = AREA.h;
     const workContext = work.getContext("2d", { willReadFrequently: true })!;
     let raf = 0;
-    let last = 0;
-    let waitUntil = 0;
+    let nextAt = 0;
     let drawn = "";
 
     function paint() {
-      const { code, view, images } = live.current;
+      const { view, images } = live.current;
       const target = canvas.current;
       if (!images || !target) return;
       const context = target.getContext("2d")!;
-      drawFrame(workContext, frame.current, code, images);
+      drawFrame(workContext, frame.current, images);
       const box = view === "zoom" ? ZOOM : { x: 0, y: 0, w: WIDTH, h: HEIGHT };
       context.save();
       context.translate(-box.x, -box.y);
@@ -126,12 +95,12 @@ export function WorkshopCtaPage() {
 
     function tick(now: number) {
       raf = requestAnimationFrame(tick);
-      const { code, view, playing, images } = live.current;
-      const key = `${code}|${view}|${!!images}|${frame.current}`;
-      if (playing && now >= waitUntil && now - last >= FRAME_MS) {
-        last = now;
-        waitUntil = now + (PAUSE_MS[frame.current] ?? 0);
+      const { view, playing, images } = live.current;
+      const key = `${view}|${!!images}|${frame.current}`;
+      if (playing && now >= nextAt) {
         frame.current = (frame.current + 1) % FRAMES;
+        // Keep to the frame times, but don't race to catch up after a pause.
+        nextAt = Math.max(nextAt, now - 20) + SHOW_MS[frame.current];
         paint();
       } else if (key !== drawn) {
         paint();
@@ -142,38 +111,25 @@ export function WorkshopCtaPage() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  function changeCode(value: string) {
-    setCode(cleanCode(value));
-    setStatus(null);
-    // Jump to where the tag is on screen so the new code shows straight away.
-    if (frame.current < 50 || frame.current > HOLD) frame.current = HOLD;
-  }
-
   function scrub(value: number) {
     setPlaying(false);
     live.current = { ...live.current, playing: false };
     frame.current = value;
   }
 
-  const shrunk = (() => {
-    if (!images || !code) return false;
-    const probe = document.createElement("canvas").getContext("2d")!;
-    return codeFontSize(probe, code) < 40;
-  })();
-
   async function download() {
-    if (!images || !code) return;
+    if (!images) return;
     setBusy(true);
     setProgress(0);
     setStatus(null);
     try {
-      const blob = await exportGif(code, images, setProgress);
+      const blob = await exportGif(images, setProgress);
       const url = URL.createObjectURL(blob);
-      saveFile(url, `CTA thrusday ${code}.gif`);
+      saveFile(url, FILE_NAME);
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setStatus(
         blob.size < MAX_BYTES
-          ? { text: `Downloaded CTA thrusday ${code}.gif (${megabytes(blob.size)}). Ready for StreamYard.`, tone: "ok" }
+          ? { text: `Downloaded ${FILE_NAME} (${megabytes(blob.size)}). Ready for StreamYard.`, tone: "ok" }
           : { text: `The GIF is ${megabytes(blob.size)}, over StreamYard's 3 MB limit.`, tone: "error" },
       );
     } catch {
@@ -188,46 +144,11 @@ export function WorkshopCtaPage() {
     <div className="page">
       <h1 className="page-title">Workshop CTA</h1>
       <p className="page-sub">
-        The promo code overlay for the workshop live stream. Type this week's code and download the GIF for StreamYard.
+        The overlay for the workshop live stream: 5 minutes inviting people to watch on Circle, then 5 minutes about Kanz. Download the
+        GIF and add it to StreamYard.
       </p>
 
-      <div className="section ad-layout">
-        <form className="ad-form" autoComplete="off" onSubmit={(e) => e.preventDefault()}>
-          <section className="panel form-panel" aria-label="Promo code">
-            <div className="field">
-              <label className="field-label" htmlFor={inputId}>
-                Promo code
-              </label>
-              <input
-                id={inputId}
-                className="input mono cta-code-input"
-                dir="ltr"
-                spellCheck={false}
-                maxLength={16}
-                value={code}
-                onChange={(e) => changeCode(e.target.value)}
-              />
-              <p className="field-hint">
-                {shrunk ? "Long code: it's set a little smaller so the tag doesn't cover the text." : "Letters, numbers and hyphens. It shows on the purple tag."}
-              </p>
-            </div>
-            <dl className="cta-facts">
-              <dt>Loop</dt>
-              <dd>10:00, with the box held on screen</dd>
-              <dt>Frames</dt>
-              <dd className="mono">{FRAMES}</dd>
-              <dt>Size</dt>
-              <dd className="mono">
-                {WIDTH} × {HEIGHT} px, 25 fps, transparent
-              </dd>
-            </dl>
-            <p className="field-hint">
-              <Icon name="info" />
-              StreamYard takes GIF overlays under 3 MB and under 108 frames.
-            </p>
-          </section>
-        </form>
-
+      <div className="section">
         <section className="panel ad-stage" aria-label="Preview and download">
           <div className="ad-toolbar">
             <div className="segmented" role="group" aria-label="Preview">
@@ -272,16 +193,16 @@ export function WorkshopCtaPage() {
               defaultValue={frame.current}
               onChange={(e) => scrub(+e.target.value)}
             />
-            <span className="ad-clock">10 min hold shown as 2 s</span>
+            <span className="ad-clock">Each 5 min scene shown as 3 s</span>
           </div>
 
           <div className="ad-download">
             <div className="ad-download-info">
               <span className="ad-download-title">Download</span>
-              <span className="ad-download-meta mono">GIF · 10 min loop</span>
+              <span className="ad-download-meta mono">GIF · 2 × 5 min loop · {WIDTH} × {HEIGHT}</span>
             </div>
             <div className="ad-download-actions">
-              <button type="button" className="pill pill-primary" disabled={busy || !images || !code} onClick={download}>
+              <button type="button" className="pill pill-primary" disabled={busy || !images} onClick={download}>
                 <Icon name="gif_box" />
                 {busy ? `Making… ${Math.round(progress * 100)}%` : "GIF"}
               </button>

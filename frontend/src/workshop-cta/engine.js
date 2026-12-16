@@ -1,120 +1,28 @@
-// Workshop CTA overlay for StreamYard: the approved box and name bar come pre-rendered in
-// base_top.png / base_bottom.png (one tile per frame); only the promo code tag is drawn here.
-// exportGif() writes the same GIF as the original Python pipeline: 91 frames at 25 fps,
-// delta frames over a fixed palette, frame 60 held so the loop is exactly 10 minutes.
+// Workshop CTA overlay for StreamYard: the box and the name bar come pre-rendered in base_top.webp /
+// base_bottom.webp (one tile per frame). Two scenes, 5 minutes each: frame 40 holds scene 1, the card folds and reopens,
+// frame 70 holds scene 2. exportGif() writes delta frames over a fixed palette, and the loop is exactly 10 minutes.
 import { META, PALETTE } from "./base.js";
 
 export const FRAMES = META.frames;
-export const HOLD = META.hold;
+/** The frame each scene is held on. */
+export const HOLDS = META.holds;
 export const WIDTH = 1920;
 export const HEIGHT = 1080;
 /** Covers the box and the name bar; the rest of the frame is always transparent. */
 export const AREA = { x: 1160, y: 20, w: 760, h: 980 };
 
-const FONT = '"IBM Plex Sans Arabic"';
 const TRANSPARENT = 255;
 
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const lin = (t, a, b) => clamp((t - a) / (b - a));
-const easeOut = (x) => 1 - Math.pow(1 - x, 3);
-const easeIn = (x) => x * x * x;
-
-/** How far the tag has swung in and how many letters show, on the approved timeline. */
-function tagState(frame) {
-  if (frame <= HOLD) return { swing: easeOut(lin(frame, 46, 51)), chars: lin(frame, 49.5, 57) };
-  return { swing: 1 - easeIn(lin(frame, 62.5, 66)), chars: 1 - lin(frame, 61, 63.5) };
-}
-
-/** Font size for the code: long codes get smaller so the tilted tag never rises into the text. */
-export function codeFontSize(context, code) {
-  context.font = `700 40px ${FONT}`;
-  context.letterSpacing = "0px";
-  let width = 0;
-  for (const ch of code) width += context.measureText(ch).width + 0.5;
-  return width > 290 ? (40 * 290) / width : 40;
-}
-
-function roundRect(context, x, y, w, h, r) {
-  context.beginPath();
-  context.roundRect(x, y, w, h, r);
-}
-
-/** Draws the tag; the context origin is the box region's corner (1160, 20). */
-function drawTag(context, frame, code) {
-  const s = tagState(frame);
-  if (s.swing <= 0.02) return;
-  const size = codeFontSize(context, code);
-  context.font = `700 ${size}px ${FONT}`;
-  context.letterSpacing = "0px";
-  const advances = [...code].map((ch) => context.measureText(ch).width + 0.5);
-  const codeWidth = advances.reduce((a, b) => a + b, 0);
-  context.font = `300 21px ${FONT}`;
-  context.letterSpacing = "0.5px";
-  const labelWidth = context.measureText("code:").width;
-  const w = 14 + Math.max(codeWidth, labelWidth) + 16;
-  const h = 74;
-
-  context.save();
-  context.translate(58 + w / 2, 187 + h / 2);
-  context.rotate((-4 * Math.PI) / 180);
-  context.scale(Math.cos((88 * (1 - s.swing) * Math.PI) / 180), 1);
-  context.translate(-w / 2, -h / 2);
-
-  context.fillStyle = "#3d1380"; // 3D slab under the tag
-  roundRect(context, 0, 6, w, h, 12);
-  context.fill();
-  const half = ((w + h) * Math.SQRT1_2) / 2;
-  const d = Math.SQRT1_2;
-  const face = context.createLinearGradient(w / 2 - d * half, h / 2 - d * half, w / 2 + d * half, h / 2 + d * half);
-  face.addColorStop(0, "#a865f5");
-  face.addColorStop(0.55, "#7b2ff7");
-  face.addColorStop(1, "#5f22c8");
-  context.fillStyle = face;
-  roundRect(context, 0, 0, w, h, 12);
-  context.fill();
-  context.save();
-  roundRect(context, 0, 0, w, h, 12);
-  context.clip();
-  context.fillStyle = "rgba(255,255,255,.4)"; // top highlight
-  context.beginPath();
-  context.roundRect(0, 0, w, h, 12);
-  context.roundRect(0, 1.5, w, h, 12);
-  context.fill("evenodd");
-  context.strokeStyle = "rgba(230,194,255,.35)";
-  context.lineWidth = 2;
-  roundRect(context, 0, 0, w, h, 12);
-  context.stroke();
-  context.restore();
-
-  // "code:" in a 20px line box at y=6, then the code letter by letter in a 40px line box at y=26.
-  context.font = `300 21px ${FONT}`;
-  context.letterSpacing = "0.5px";
-  context.textBaseline = "alphabetic";
-  let m = context.measureText("code:");
-  context.globalAlpha = clamp(s.chars * 3);
-  context.fillStyle = "#f3e3ff";
-  context.fillText("code:", 14, 6 + (20 - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent);
-  context.font = `700 ${size}px ${FONT}`;
-  context.letterSpacing = "0px";
-  m = context.measureText(code);
-  const baseline = 26 + (40 - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent;
-  let x = 14;
-  [...code].forEach((ch, i) => {
-    const alpha = clamp(s.chars * (code.length + 3) - i);
-    if (alpha > 0) {
-      context.globalAlpha = alpha;
-      context.fillStyle = "rgba(40,6,80,.5)";
-      context.fillText(ch, x, baseline + 2);
-      context.fillStyle = "#fff";
-      context.fillText(ch, x, baseline);
-    }
-    x += advances[i];
-  });
-  context.restore();
-}
+/** How long each frame shows, in hundredths of a second. The change between the scenes runs faster, and each hold
+ *  fills its scene up to 5 minutes: scene 1 from the first frame, scene 2 from the start of the change. */
+export const DELAYS = Array.from({ length: FRAMES }, (_, i) => (i > HOLDS[0] && i < HOLDS[1] ? META.change_cs : META.delay_cs));
+HOLDS.forEach((hold, n) => {
+  const scene = n ? DELAYS.slice(HOLDS[n - 1] + 1) : DELAYS.slice(0, hold + 1);
+  DELAYS[hold] += META.scene_s * 100 - scene.reduce((a, b) => a + b, 0);
+});
 
 /** Draws one overlay frame into a canvas the size of AREA, with GIF-style on/off transparency. */
-export function drawFrame(context, frame, code, images) {
+export function drawFrame(context, frame, images) {
   const { top, bottom, cols } = META;
   context.clearRect(0, 0, AREA.w, AREA.h);
   context.drawImage(images.top, (frame % cols) * top.w, Math.floor(frame / cols) * top.h, top.w, top.h, top.x - AREA.x, top.y - AREA.y, top.w, top.h);
@@ -129,7 +37,6 @@ export function drawFrame(context, frame, code, images) {
     bottom.w,
     bottom.h,
   );
-  drawTag(context, frame, code);
   const image = context.getImageData(0, 0, AREA.w, AREA.h);
   const data = image.data;
   for (let p = 3; p < data.length; p += 4) data[p] = data[p] >= 128 ? 255 : 0;
@@ -196,8 +103,8 @@ function lzw(pixels) {
   return blocks;
 }
 
-/** Builds the 10-minute GIF for one code. */
-export async function exportGif(code, images, onProgress) {
+/** Builds the 10-minute GIF. */
+export async function exportGif(images, onProgress) {
   const W = AREA.w;
   const H = AREA.h;
   const T = TRANSPARENT;
@@ -208,7 +115,6 @@ export async function exportGif(code, images, onProgress) {
   canvas.width = W;
   canvas.height = H;
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  await document.fonts.load(`700 40px ${FONT}`, code);
 
   const R = new Int16Array(256);
   const G = new Int16Array(256);
@@ -239,7 +145,7 @@ export async function exportGif(code, images, onProgress) {
     return best;
   };
   const indexed = (frame) => {
-    const data = drawFrame(context, frame, code, images).data;
+    const data = drawFrame(context, frame, images).data;
     const q = new Uint8Array(W * H);
     for (let p = 0, j = 0; p < q.length; p++, j += 4) q[p] = data[j + 3] ? nearest(data[j], data[j + 1], data[j + 2]) : T;
     return q;
@@ -257,8 +163,6 @@ export async function exportGif(code, images, onProgress) {
   push(0xf7, T, 0);
   for (let i = 0; i < 256; i++) push(...(PALETTE[i] ?? PALETTE[0]));
   push(0x21, 0xff, 0x0b, ...ascii("NETSCAPE2.0"), 0x03, 0x01, 0x00, 0x00, 0x00);
-  const holdDelay = META.loop_s * 100 - (FRAMES - 1) * META.delay_cs;
-
   let screen = new Uint8Array(W * H).fill(T);
   let current = indexed(0);
   const counts = new Int32Array(256);
@@ -296,7 +200,7 @@ export async function exportGif(code, images, onProgress) {
             if (y < TOP_ROWS) clearBox(x, y);
             else strays.push(p);
           }
-      if (strays.length <= (i + 1 === HOLD ? 0 : TOLERANCE)) {
+      if (strays.length <= (HOLDS.includes(i + 1) ? 0 : TOLERANCE)) {
         for (const p of strays) {
           // Keep a stray name-bar pixel, coloured like its neighbours.
           const y = (p / W) | 0;
@@ -344,7 +248,7 @@ export async function exportGif(code, images, onProgress) {
         sub[y * w + x] = target[p] === screen[p] ? T : target[p];
       }
     push(0x21, 0xf9, 0x04, (disposal << 2) | 1);
-    u16(i === HOLD ? holdDelay : META.delay_cs);
+    u16(DELAYS[i]);
     push(T, 0, 0x2c);
     u16(x0 + AREA.x);
     u16(y0 + AREA.y);
